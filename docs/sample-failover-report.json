@@ -1,0 +1,27 @@
+{
+  "trials": 20,
+  "writes_per_trial": 1000,
+  "seed_base": 42,
+  "failover_ms": {
+    "min": 404,
+    "mean": 510.9,
+    "p50": 508.5,
+    "p95": 597.6,
+    "p99": 607.5,
+    "max": 610
+  },
+  "availability_30d": {
+    "worst": 0.99999976,
+    "target": 0.9999
+  },
+  "data_loss": {
+    "lost_writes": 0,
+    "missing_keys_after_failover": 0
+  },
+  "slo": {
+    "sub_second_failover_p99_lt_1000ms": true,
+    "availability_gte_99_99_pct": true,
+    "zero_data_loss": true
+  },
+  "passed": true
+}

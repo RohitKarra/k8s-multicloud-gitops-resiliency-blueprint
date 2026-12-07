@@ -1,0 +1,108 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  terraform:
+    name: Terraform fmt / validate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+      - name: Terraform fmt check
+        run: terraform fmt -check -recursive terraform/
+      - name: Terraform init + validate (AWS root)
+        working-directory: terraform/aws
+        run: |
+          terraform init -backend=false
+          terraform validate
+      - name: Terraform init + validate (GCP root)
+        working-directory: terraform/gcp
+        run: |
+          terraform init -backend=false
+          terraform validate
+
+  opa:
+    name: OPA policy tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install OPA
+        uses: open-policy-agent/setup-opa@v2
+        with:
+          version: "1.4.2"
+      - name: OPA fmt check
+        run: |
+          if [ -n "$(opa fmt -l policy/)" ]; then
+            echo "Unformatted Rego files:"; opa fmt -l policy/; exit 1
+          fi
+      - name: OPA tests
+        run: opa test policy/ -v
+      - name: OPA eval against app manifests
+        run: |
+          # Evaluate every policy package against the base app manifests.
+          # `opa eval` needs JSON input: combine all base manifests into a list.
+          python3 - <<'PY'
+          import glob, json, subprocess, sys
+          import yaml
+          docs = []
+          for f in sorted(glob.glob("apps/base/*.yaml")):
+              with open(f) as fh:
+                  docs.extend(d for d in yaml.safe_load_all(fh) if d)
+          with open("/tmp/input.json", "w") as fh:
+              json.dump(docs, fh)
+          for pkg in ("labels", "pdb", "networkpolicy", "security"):
+              out = subprocess.run(
+                  ["opa", "eval", "--format", "pretty",
+                   f"data.blueprint.{pkg}.deny",
+                   "--data", "policy/", "--input", "/tmp/input.json"],
+                  capture_output=True, text=True)
+              print(f"--- blueprint.{pkg} ---")
+              print(out.stdout.strip() or "(no violations)")
+              if out.returncode != 0:
+                  print(out.stderr); sys.exit(1)
+              if "[]" not in out.stdout and "set()" not in out.stdout:
+                  # Non-empty deny set means a violation; fail the gate.
+                  if out.stdout.strip() not in ("[]", "set()"):
+                      print(f"POLICY VIOLATION in blueprint.{pkg}")
+                      sys.exit(1)
+          PY
+
+  python:
+    name: Python unit + integration tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install test deps
+        run: pip install pyyaml
+      - name: Compile check
+        run: python3 -m compileall redis-geo/simulator scripts tests
+      - name: Unit + integration tests
+        run: python3 -m unittest discover -s tests -v
+      - name: Chaos / failover verification
+        run: bash scripts/failover-check.sh --trials 20 --writes 1000
+
+  yaml:
+    name: YAML lint (parse check)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install PyYAML
+        run: pip install pyyaml
+      - name: Parse every YAML file
+        run: python3 -m unittest tests.test_yaml_manifests -v

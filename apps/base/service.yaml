@@ -1,0 +1,37 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: demo-app
+  namespace: demo
+  labels:
+    app.kubernetes.io/name: demo-app
+    app.kubernetes.io/part-of: k8s-multicloud-gitops-resiliency-blueprint
+    environment: prod
+    team: platform
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: demo-app
+  ports:
+    - port: 80
+      targetPort: 80
+      protocol: TCP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: demo-app-windows
+  namespace: demo
+  labels:
+    app.kubernetes.io/name: demo-app-windows
+    app.kubernetes.io/part-of: k8s-multicloud-gitops-resiliency-blueprint
+    environment: prod
+    team: platform
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: demo-app-windows
+  ports:
+    - port: 80
+      targetPort: 80
+      protocol: TCP

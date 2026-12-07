@@ -1,0 +1,47 @@
+# Flux HelmRelease for the geo-replicated Redis layer.
+# Deployed by the `apps` Kustomization in each cluster; the per-cluster
+# values file selects the region role (primary on AWS, replica on GCP).
+# The chart itself is the public Redis chart (OCI); no private registry is
+# required. See redis-geo/ for the local simulation of this topology.
+apiVersion: helm.toolkit.fluxcd.io/v2
+kind: HelmRelease
+metadata:
+  name: redis-geo
+  namespace: demo
+  labels:
+    app.kubernetes.io/name: redis-geo
+    app.kubernetes.io/part-of: k8s-multicloud-gitops-resiliency-blueprint
+    environment: prod
+    team: platform
+spec:
+  interval: 10m0s
+  chart:
+    spec:
+      chart: redis
+      version: ">=18.0.0"
+      sourceRef:
+        kind: HelmRepository
+        name: bitnami
+        namespace: flux-system
+      interval: 1h0s
+  values:
+    architecture: standalone
+    auth:
+      enabled: true
+      existingSecret: redis-geo-auth
+    master:
+      persistence:
+        enabled: true
+        size: 8Gi
+    replica:
+      replicaCount: 1
+---
+apiVersion: source.toolkit.fluxcd.io/v1
+kind: HelmRepository
+metadata:
+  name: bitnami
+  namespace: flux-system
+spec:
+  interval: 1h0s
+  url: oci://registry-1.docker.io/bitnamicharts
+  type: oci

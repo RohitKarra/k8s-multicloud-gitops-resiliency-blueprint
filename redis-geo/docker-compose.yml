@@ -1,0 +1,70 @@
+# Geo-replicated Redis, runnable locally with Docker Compose.
+#
+#   docker compose -f redis-geo/docker-compose.yml up -d
+#   docker compose -f redis-geo/docker-compose.yml exec redis-replica redis-cli info replication
+#   docker compose -f redis-geo/docker-compose.yml run --rm simulator
+#
+# redis-primary  : AWS-region stand-in (writable primary)
+# redis-replica  : GCP-region stand-in (async replica of the primary)
+# simulator      : runs the geo-replication simulation (redis_geo_sim.py)
+#                  against the same topology, all three scenarios.
+services:
+  redis-primary:
+    image: redis:7-alpine
+    container_name: redis-geo-primary
+    command: ["redis-server", "--appendonly", "yes", "--protected-mode", "no"]
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis-primary-data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+
+  redis-replica:
+    image: redis:7-alpine
+    container_name: redis-geo-replica
+    command:
+      - redis-server
+      - --appendonly
+      - "yes"
+      - --protected-mode
+      - "no"
+      - --replicaof
+      - redis-primary
+      - "6379"
+    ports:
+      - "6380:6379"
+    volumes:
+      - redis-replica-data:/data
+    depends_on:
+      redis-primary:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 2s
+      retries: 5
+
+  simulator:
+    image: python:3.12-slim
+    container_name: redis-geo-simulator
+    working_dir: /sim
+    volumes:
+      - ./simulator:/sim:ro
+    command:
+      - sh
+      - -c
+      - |
+        python3 redis_geo_sim.py --scenario normal --writes 1000 --seed 42
+        python3 redis_geo_sim.py --scenario failover --writes 1000 --seed 42
+        python3 redis_geo_sim.py --scenario partition --writes 1000 --seed 42
+    depends_on:
+      redis-replica:
+        condition: service_healthy
+
+volumes:
+  redis-primary-data:
+  redis-replica-data:

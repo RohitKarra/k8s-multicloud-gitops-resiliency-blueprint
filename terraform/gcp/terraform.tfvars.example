@@ -1,0 +1,14 @@
+# Copy to terraform.tfvars and fill in your own values.
+# NEVER commit terraform.tfvars — it is gitignored. No credentials belong here.
+project_id = "your-gcp-project-id"
+region     = "us-central1"
+
+cluster_name = "multicloud-gke"
+environment  = "prod"
+network_name = "multicloud-gke-vpc"
+
+subnet_cidr   = "10.10.0.0/20"
+pods_cidr     = "10.20.0.0/16"
+services_cidr = "10.30.0.0/20"
+
+enable_windows_pool = true

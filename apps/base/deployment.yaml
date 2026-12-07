@@ -1,0 +1,115 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo-app
+  namespace: demo
+  labels:
+    app.kubernetes.io/name: demo-app
+    app.kubernetes.io/part-of: k8s-multicloud-gitops-resiliency-blueprint
+    environment: prod
+    team: platform
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: demo-app
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: demo-app
+        app.kubernetes.io/part-of: k8s-multicloud-gitops-resiliency-blueprint
+        environment: prod
+        team: platform
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: demo-app
+          image: nginx:1.27
+          ports:
+            - containerPort: 80
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: nginx-cache
+              mountPath: /var/cache/nginx
+            - name: nginx-run
+              mountPath: /var/run
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 5
+            periodSeconds: 10
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 80
+            initialDelaySeconds: 2
+            periodSeconds: 5
+      volumes:
+        - name: nginx-cache
+          emptyDir: {}
+        - name: nginx-run
+          emptyDir: {}
+---
+# Windows workload — runs only on the Windows node pools (EKS Windows node
+# group / GKE Windows node pool) via nodeSelector + toleration for the
+# os=windows:NoSchedule taint. The OPA non-root policy intentionally skips
+# Windows pods (Windows containers run as ContainerAdministrator by design).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: demo-app-windows
+  namespace: demo
+  labels:
+    app.kubernetes.io/name: demo-app-windows
+    app.kubernetes.io/part-of: k8s-multicloud-gitops-resiliency-blueprint
+    environment: prod
+    team: platform
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: demo-app-windows
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: demo-app-windows
+        app.kubernetes.io/part-of: k8s-multicloud-gitops-resiliency-blueprint
+        environment: prod
+        team: platform
+    spec:
+      nodeSelector:
+        kubernetes.io/os: windows
+      tolerations:
+        - key: os
+          operator: Equal
+          value: windows
+          effect: NoSchedule
+      containers:
+        - name: demo-app-windows
+          image: mcr.microsoft.com/windows/nanoserver:ltsc2022
+          command: ["ping", "-t", "localhost"]
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi

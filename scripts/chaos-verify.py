@@ -1,0 +1,175 @@
+"""Chaos engineering / failover verification.
+
+Runs N deterministic failover trials of the geo-replicated Redis simulation
+(see redis-geo/simulator/redis_geo_sim.py) and asserts the two SLOs this
+repo promises:
+
+  * sub-second traffic shifting — p99 failover time < 1000 ms
+  * 99.99% availability — modelled over a 30-day window with one failover
+
+Writes a JSON report and a Markdown report to reports/ (repo root) and
+exits non-zero when any SLO is missed, so it works as a CI quality gate.
+
+Usage:
+    python3 scripts/chaos-verify.py [--trials 20] [--writes 1000]
+                                    [--seed 42] [--out-dir reports]
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import statistics
+import sys
+from pathlib import Path
+
+# Failover SLOs (must match redis-geo/k8s/failover-config.yaml).
+MAX_FAILOVER_MS = 1000
+AVAILABILITY_TARGET = 0.9999
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "redis-geo" / "simulator"))
+
+from redis_geo_sim import simulate_failover  # noqa: E402
+
+
+def percentile(values: list[float], pct: float) -> float:
+    if not values:
+        return 0.0
+    ordered = sorted(values)
+    rank = (pct / 100.0) * (len(ordered) - 1)
+    low, high = int(rank), min(int(rank) + 1, len(ordered) - 1)
+    frac = rank - low
+    return ordered[low] * (1 - frac) + ordered[high] * frac
+
+
+def run_trials(trials: int, writes: int, seed: int) -> dict:
+    failover_ms: list[int] = []
+    availabilities: list[float] = []
+    lost_writes = 0
+    missing_keys = 0
+    for i in range(trials):
+        result = simulate_failover(writes=writes, lag_ms=25, seed=seed + i)
+        failover_ms.append(result["failover_total_ms"])
+        availabilities.append(result["availability_30d"])
+        lost_writes += result["lost_writes"]
+        missing_keys += result["missing_keys_after_failover"]
+
+    p50 = percentile(failover_ms, 50)
+    p95 = percentile(failover_ms, 95)
+    p99 = percentile(failover_ms, 99)
+    worst_availability = min(availabilities)
+
+    slo_failover = p99 < MAX_FAILOVER_MS
+    slo_availability = worst_availability >= AVAILABILITY_TARGET
+    slo_data_loss = lost_writes == 0 and missing_keys == 0
+
+    return {
+        "trials": trials,
+        "writes_per_trial": writes,
+        "seed_base": seed,
+        "failover_ms": {
+            "min": min(failover_ms),
+            "mean": round(statistics.mean(failover_ms), 1),
+            "p50": round(p50, 1),
+            "p95": round(p95, 1),
+            "p99": round(p99, 1),
+            "max": max(failover_ms),
+        },
+        "availability_30d": {
+            "worst": worst_availability,
+            "target": AVAILABILITY_TARGET,
+        },
+        "data_loss": {
+            "lost_writes": lost_writes,
+            "missing_keys_after_failover": missing_keys,
+        },
+        "slo": {
+            "sub_second_failover_p99_lt_1000ms": slo_failover,
+            "availability_gte_99_99_pct": slo_availability,
+            "zero_data_loss": slo_data_loss,
+        },
+        "passed": slo_failover and slo_availability and slo_data_loss,
+    }
+
+
+def render_markdown(report: dict) -> str:
+    fm = report["failover_ms"]
+    lines = [
+        "# Failover Verification Report",
+        "",
+        "Simulated chaos trials of the geo-replicated Redis topology "
+        "(AWS us-east-1 primary -> GCP us-central1 replica). Each trial writes "
+        f"{report['writes_per_trial']} keys, kills the primary, promotes the "
+        "replica, and verifies reads/writes resume with zero data loss.",
+        "",
+        f"- Trials: **{report['trials']}** (seed base {report['seed_base']}, deterministic)",
+        f"- Writes per trial: **{report['writes_per_trial']}**",
+        "",
+        "## Failover latency (ms)",
+        "",
+        "| Metric | Value |",
+        "|---|---|",
+        f"| min | {fm['min']} |",
+        f"| mean | {fm['mean']} |",
+        f"| p50 | {fm['p50']} |",
+        f"| p95 | {fm['p95']} |",
+        f"| p99 | {fm['p99']} |",
+        f"| max | {fm['max']} |",
+        "",
+        "## Availability (30-day window, one failover)",
+        "",
+        f"- Worst-trial availability: **{report['availability_30d']['worst']}** "
+        f"(target >= {report['availability_30d']['target']})",
+        "",
+        "## Data loss",
+        "",
+        f"- Lost writes: **{report['data_loss']['lost_writes']}**",
+        f"- Missing keys after failover: **{report['data_loss']['missing_keys_after_failover']}**",
+        "",
+        "## SLO verdict",
+        "",
+        f"- Sub-second failover (p99 < {MAX_FAILOVER_MS} ms): "
+        f"{'PASS' if report['slo']['sub_second_failover_p99_lt_1000ms'] else 'FAIL'}",
+        "- Availability >= 99.99%: "
+        f"{'PASS' if report['slo']['availability_gte_99_99_pct'] else 'FAIL'}",
+        "- Zero data loss: "
+        f"{'PASS' if report['slo']['zero_data_loss'] else 'FAIL'}",
+        "",
+        f"**Overall: {'PASS' if report['passed'] else 'FAIL'}**",
+        "",
+        "> Generated by `scripts/chaos-verify.py`. This is a deterministic "
+        "simulation of the failover pipeline, not a measurement of a live "
+        "cloud failover — see README for the live-cluster procedure.",
+        "",
+    ]
+    return "\n".join(lines)
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Verify failover SLOs with simulated chaos trials."
+    )
+    parser.add_argument("--trials", type=int, default=20)
+    parser.add_argument("--writes", type=int, default=1000)
+    parser.add_argument("--seed", type=int, default=42)
+    parser.add_argument("--out-dir", type=str, default="reports")
+    args = parser.parse_args(argv)
+
+    report = run_trials(args.trials, args.writes, args.seed)
+
+    out_dir = Path(args.out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "failover-report.json").write_text(
+        json.dumps(report, indent=2), encoding="utf-8"
+    )
+    (out_dir / "failover-report.md").write_text(
+        render_markdown(report), encoding="utf-8"
+    )
+
+    print(render_markdown(report))
+    print(f"Reports written to {out_dir}/failover-report.json and .md")
+    return 0 if report["passed"] else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
