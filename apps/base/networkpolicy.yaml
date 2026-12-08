@@ -1,0 +1,95 @@
+# Default-deny for the demo namespace: no pod traffic unless explicitly
+# allowed by a NetworkPolicy. This is the baseline every workload inherits.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: default-deny
+  namespace: demo
+  labels:
+    app.kubernetes.io/name: default-deny
+    app.kubernetes.io/part-of: k8s-multicloud-gitops-resiliency-blueprint
+    environment: prod
+    team: platform
+spec:
+  podSelector: {}
+  policyTypes:
+    - Ingress
+    - Egress
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: demo-app
+  namespace: demo
+  labels:
+    app.kubernetes.io/name: demo-app
+    app.kubernetes.io/part-of: k8s-multicloud-gitops-resiliency-blueprint
+    environment: prod
+    team: platform
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: demo-app
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: demo
+      ports:
+        - port: 80
+          protocol: TCP
+  egress:
+    # DNS resolution.
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    # Geo-replicated Redis (see redis-geo/).
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: redis-geo
+      ports:
+        - port: 6379
+          protocol: TCP
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: demo-app-windows
+  namespace: demo
+  labels:
+    app.kubernetes.io/name: demo-app-windows
+    app.kubernetes.io/part-of: k8s-multicloud-gitops-resiliency-blueprint
+    environment: prod
+    team: platform
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: demo-app-windows
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: demo
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP

@@ -1,0 +1,19 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+resources:
+  - ../../base
+labels:
+  - pairs:
+      cloud: aws
+      region: us-east-1
+    includeSelectors: true
+    includeTemplates: true
+patches:
+  # AWS is the primary region for the demo app: 3 replicas.
+  - target:
+      kind: Deployment
+      name: demo-app
+    patch: |-
+      - op: replace
+        path: /spec/replicas
+        value: 3

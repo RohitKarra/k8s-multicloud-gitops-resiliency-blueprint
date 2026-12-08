@@ -1,0 +1,35 @@
+# Terraform / IaC
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+terraform.tfvars
+terraform.tfvars.json
+crash.log
+override.tf
+override.tf.json
+*_override.tf
+*_override.tf.json
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Generated reports (regenerate with scripts/chaos-verify.py)
+reports/
+
+# Local build scratch (kubectl kustomize output, etc.)
+.build/
+
+# kind / local Kubernetes
+*.kubeconfig
+kubeconfig
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/
+*.swp

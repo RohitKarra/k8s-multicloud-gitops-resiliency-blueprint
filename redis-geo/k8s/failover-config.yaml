@@ -1,0 +1,28 @@
+# Failover configuration consumed by the health-check controller and by
+# scripts/failover-check.sh. Thresholds are the same values the chaos
+# verification suite asserts against (sub-second traffic shift, 99.99% SLO).
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: redis-geo-failover
+  namespace: demo
+  labels:
+    app.kubernetes.io/name: redis-geo
+    app.kubernetes.io/part-of: k8s-multicloud-gitops-resiliency-blueprint
+    environment: prod
+    team: platform
+data:
+  primary-region: "aws/us-east-1"
+  replica-region: "gcp/us-central1"
+  # Health-check cadence and failure thresholds (seconds).
+  health-check-interval-seconds: "5"
+  health-check-timeout-seconds: "2"
+  consecutive-failures-to-failover: "3"
+  # Failover SLOs asserted by scripts/chaos-verify.py.
+  max-failover-ms: "1000"
+  availability-target: "0.9999"
+  # After promotion, the old primary rejoins as a replica automatically.
+  auto-rejoin-as-replica: "true"
+  # Traffic shift strategy: shift 100% of reads to the new primary at once
+  # once the Flux Kustomization reports the replica cluster healthy.
+  traffic-shift-strategy: "immediate"

@@ -1,0 +1,17 @@
+# Copy to terraform.tfvars and fill in your own values.
+# NEVER commit terraform.tfvars — it is gitignored. No credentials belong here.
+aws_region  = "us-east-1"
+name_prefix = "multicloud-demo"
+environment = "prod"
+
+cluster_name       = "multicloud-eks"
+kubernetes_version = "1.31"
+
+vpc_cidr_block     = "10.0.0.0/16"
+availability_zones = ["us-east-1a", "us-east-1b", "us-east-1c"]
+public_subnets     = ["10.0.0.0/20", "10.0.16.0/20", "10.0.32.0/20"]
+private_subnets    = ["10.0.48.0/20", "10.0.64.0/20", "10.0.80.0/20"]
+
+enable_nat_gateway        = true
+endpoint_public_access    = true
+enable_windows_node_group = true
