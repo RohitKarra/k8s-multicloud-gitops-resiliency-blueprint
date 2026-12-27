@@ -1,121 +1,124 @@
 # k8s-multicloud-gitops-resiliency-blueprint
 
-A production-shaped blueprint for running a stateful distributed application
-across **AWS EKS** and **GCP GKE** without single-cloud vendor lock-in —
-and without the DNS-failover latency that usually comes with it.
+[![CI](https://github.com/RohitKarra/k8s-multicloud-gitops-resiliency-blueprint/actions/workflows/ci.yml/badge.svg)](https://github.com/RohitKarra/k8s-multicloud-gitops-resiliency-blueprint/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/RohitKarra/k8s-multicloud-gitops-resiliency-blueprint/actions/workflows/codeql.yml/badge.svg)](https://github.com/RohitKarra/k8s-multicloud-gitops-resiliency-blueprint/actions/workflows/codeql.yml)
+[![Security Scan](https://github.com/RohitKarra/k8s-multicloud-gitops-resiliency-blueprint/actions/workflows/security-scan.yml/badge.svg)](https://github.com/RohitKarra/k8s-multicloud-gitops-resiliency-blueprint/actions/workflows/security-scan.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![PRs Welcome](https://img.shields.io/badge/PRs-welcome-brightgreen.svg)](CONTRIBUTING.md)
 
-Flux CD keeps both clusters reconciled from one Git repository. OPA/Rego
-policies gate every workload before it can be applied. A geo-replicated
-Redis layer with a health-check-driven failover controller shifts traffic
-in under a second. Everything is reproducible locally with kind and
-Docker Compose.
+A production-shaped open-source blueprint for running a stateful distributed application across **AWS EKS** and **GCP GKE** without single-cloud vendor lock-in — and without slow DNS-TTL failover latency.
 
-> **Scope note:** this is a reference blueprint with generic example
-> values only. It contains no proprietary data, no real account or project
-> IDs, and no credentials. See [`docs/architecture.md`](docs/architecture.md)
-> for the design rationale.
+**Flux CD** keeps both clusters reconciled from one Git repository. **OPA/Rego** policies gate every workload before it can merge. A **geo-replicated Redis** layer paired with a health-check-driven failover controller shifts traffic in under a second. Everything is reproducible locally with **kind**, **Docker Compose**, and deterministic Python chaos trials.
 
-## The problem
+> **Scope note:** Generic placeholder values only — no proprietary data, real cloud account/project IDs, or static credentials. See [`docs/architecture.md`](docs/architecture.md) for the full design rationale and availability math.
 
-- **Vendor lock-in:** a single-cloud deployment makes the cloud provider a
-  single point of failure — and of pricing power.
-- **DNS failover latency:** classic multi-cloud failover waits out DNS TTLs
-  (30–300s) plus client-side resolver caching before traffic actually moves.
-- **Drift:** two clusters managed by hand diverge within weeks; the
-  "standby" cluster is never actually ready when you need it.
+---
 
-## The solution
+## Table of Contents
+
+- [The Problem](#the-problem)
+- [Architecture](#architecture)
+- [Reference Benchmarks](#reference-benchmarks)
+- [Repository Layout](#repository-layout)
+- [Quickstart (Local & Multi-Cloud)](#quickstart-local--multi-cloud)
+- [OPA Policy Guardrails](#opa-policy-guardrails)
+- [Verification & Test Matrix](#verification--test-matrix)
+- [CI/CD & Security Automation](#cicd--security-automation)
+- [Roadmap & Contributing](#roadmap--contributing)
+- [Security & License](#security--license)
+
+---
+
+## The Problem
+
+- **Vendor lock-in:** A single-cloud architecture turns one cloud provider into a single point of failure.
+- **DNS failover latency:** Classic DNS failover waits out TTLs (30–300s) plus resolver caching before traffic shifts.
+- **Configuration drift:** Two manually managed clusters diverge within weeks, leaving the standby cluster broken when an incident strikes.
+
+---
+
+## Architecture
 
 ```mermaid
 flowchart TB
     User([Users]) --> GLB["Global L7 Load Balancer"]
     GLB -->|primary 100%| EKS["AWS EKS · us-east-1<br/>Linux + Windows node groups"]
     GLB -->|standby 0%| GKE["GCP GKE · us-central1<br/>VPC-native · Linux + Windows pools"]
-    Git["GitHub repo<br/>(this repo)"] --> FluxAWS["Flux CD · AWS"]
+    Git["GitHub Repo<br/>(Single Source of Truth)"] --> FluxAWS["Flux CD · AWS"]
     Git --> FluxGCP["Flux CD · GCP"]
     FluxAWS --> EKS
     FluxGCP --> GKE
-    EKS --> RedisP["Redis primary<br/>StatefulSet"]
-    RedisP -->|async replication ~25 ms| RedisR["Redis replica<br/>StatefulSet"]
+    EKS --> RedisP["Redis Primary<br/>StatefulSet"]
+    RedisP -->|async replication ~25 ms| RedisR["Redis Replica<br/>StatefulSet"]
     RedisR --> GKE
-    HC["Health checks · 5s cadence"] --> GLB
+    HC["Health Checks · 5s cadence"] --> GLB
     HC -.->|3 failures → promote replica<br/>+ shift traffic| GKE
-    OPA["OPA / Rego gates<br/>labels · PDB · NetworkPolicy · non-root"] -.->|CI gate| Git
+    OPA["OPA / Rego CI Gates<br/>labels · PDB · NetworkPolicy · non-root"] -.->|CI gate| Git
 ```
 
-- **Terraform** (`terraform/`): modular stacks — `vpc`, `eks`, `gke` —
-  provisioning a VPC-native GKE cluster and a mixed Linux/Windows EKS
-  cluster from variables. No hardcoded credentials or account IDs.
-- **Flux CD** (`clusters/`, `apps/`): one GitRepository + Kustomization per
-  cloud, with per-region overlays and health checks that gate readiness.
-- **OPA policies** (`policy/`): mandatory labels, PodDisruptionBudgets,
-  NetworkPolicies (Ingress + Egress), and non-root containers — 21 tests,
-  all passing.
-- **Geo-replicated Redis** (`redis-geo/`): primary/replica StatefulSets, a
-  failover ConfigMap, a pure-Python simulator, and a Docker Compose
-  topology that runs the real thing locally.
-- **Chaos verification** (`scripts/`): deterministic failover trials that
-  assert the SLOs and emit a report (`reports/failover-report.md`).
+- **Terraform (`terraform/`):** Modular `vpc`, `eks`, and `gke` stacks provisioning VPC-native GKE and mixed Linux/Windows EKS clusters from variables.
+- **Flux CD (`clusters/`, `apps/`):** Per-cloud GitRepository + Kustomization overlays with readiness health checks.
+- **OPA Policies (`policy/`):** 21 passing Rego tests enforcing labels, PDBs, bidirectional NetworkPolicies, and non-root containers.
+- **Geo-Replicated Redis (`redis-geo/`):** Primary/replica StatefulSets, failover ConfigMap, stdlib simulator, and Docker Compose topology.
+- **Chaos Verification (`scripts/`):** Deterministic failover trials asserting latency and zero-data-loss SLOs.
 
-## Benchmarks
+---
 
-Simulated chaos verification, 20 deterministic trials × 1,000 writes
-(`scripts/chaos-verify.py`, seed base 42). Full report:
-[`docs/sample-failover-report.md`](docs/sample-failover-report.md).
+## Reference Benchmarks
 
-| Metric | Value | Target |
-|---|---|---|
-| Failover latency, min | 404 ms | — |
-| Failover latency, mean | 510.9 ms | — |
-| Failover latency, p50 | 508.5 ms | — |
-| Failover latency, p95 | 597.6 ms | — |
-| Failover latency, **p99** | **607.5 ms** | < 1,000 ms ✅ |
-| Failover latency, max | 610 ms | — |
-| Availability (30-day window, 1 failover) | **0.99999976** | ≥ 0.9999 ✅ |
-| Lost writes / missing keys after failover | **0 / 0** | 0 ✅ |
+Simulated chaos verification across **20 deterministic trials × 1,000 writes** (`scripts/chaos-verify.py`, seed base `42`). Full report: [`docs/sample-failover-report.md`](docs/sample-failover-report.md).
 
-These are **simulation** results for the failover pipeline (detection +
-promotion + traffic shift), not measurements of a live cloud failover.
-The live-cluster procedure is in [Running against real clusters](#running-against-real-clusters).
+| Metric | Value | SLO Target |
+| --- | --- | --- |
+| Failover latency (min / mean) | 404 ms / 510.9 ms | — |
+| Failover latency (p50 / p95) | 508.5 ms / 597.6 ms | — |
+| Failover latency (**p99**) | **607.5 ms** | `< 1,000 ms` ✓ |
+| Failover latency (max) | 610 ms | — |
+| Availability (30-day window, 1 failover) | **0.99999976** | `≥ 0.9999` ✓ |
+| Lost writes / missing keys after failover | **0 / 0** | `0` ✓ |
 
-## Repository layout
+*Note: Table reflects deterministic failover pipeline simulation (detection + promotion + traffic shift). See live-cluster failover verification below for running against real clusters.*
 
-```
-.
+---
+
+## Repository Layout
+
+```text
 ├── terraform/
-│   ├── modules/{vpc,gke,eks}/   # main.tf, variables.tf, outputs.tf each
-│   ├── aws/                     # root module: vpc + eks
-│   └── gcp/                     # root module: gke
-├── policy/                      # Rego policies + *_test.rego (21 tests)
-├── clusters/{aws,gcp}/          # Flux GitRepository + Kustomization per cloud
+│   ├── modules/{vpc,gke,eks}/   # Reusable infrastructure modules
+│   ├── aws/                     # AWS root stack (VPC + EKS)
+│   └── gcp/                     # GCP root stack (GKE)
+├── policy/                      # OPA/Rego policies + 21 *_test.rego tests
+├── clusters/{aws,gcp}/          # Flux GitRepository + Kustomization definitions
 ├── apps/
-│   ├── base/                    # demo app: Deployment, Service, PDB,
-│   │                            # NetworkPolicy, HPA, Windows workload
-│   ├── overlays/{aws,gcp}/      # per-region replicas + cloud/region labels
-│   └── redis/                   # Flux HelmRelease for the Redis layer
+│   ├── base/                    # Deployment, Service, PDB, NetworkPolicy, HPA, Windows pod
+│   ├── overlays/{aws,gcp}/      # Cloud/region overlays
+│   └── redis/                   # Flux HelmRelease for Redis
 ├── redis-geo/
-│   ├── simulator/               # redis_geo_sim.py (stdlib only)
-│   ├── k8s/                     # primary/replica StatefulSets + failover ConfigMap
-│   └── docker-compose.yml       # real primary/replica Redis + simulator
-├── scripts/
-│   ├── chaos-verify.py          # failover trials → reports/
-│   └── failover-check.sh        # chaos gate + optional live-cluster checks
-├── tests/                       # Python unittest: simulator, chaos, YAML, Terraform
-├── kind/kind-config.yaml        # local kind cluster config
-├── docs/architecture.md         # design rationale, availability math
-└── .github/workflows/ci.yml     # Terraform, OPA, Python, YAML jobs
+│   ├── simulator/               # Pure-Python geo-replication simulator
+│   ├── k8s/                     # Primary/replica StatefulSets + failover ConfigMap
+│   └── docker-compose.yml       # Real primary/replica Redis lab
+├── scripts/                     # chaos-verify.py & failover-check.sh
+├── tests/                       # Python unittest suite (simulator, chaos, YAML, Terraform)
+├── kind/kind-config.yaml        # Local multi-cluster kind config
+├── docs/architecture.md         # Design rationale & availability math
+└── .github/workflows/           # CI, CodeQL, Trivy/Gitleaks security scan, PR review
 ```
 
-## Quickstart
+---
 
-### 1. Geo-replication simulation (no Docker, no cluster)
+## Quickstart (Local & Multi-Cloud)
+
+### 1. Geo-Replication & Chaos Simulation (Zero Infra Needed)
 
 ```bash
+git clone https://github.com/RohitKarra/k8s-multicloud-gitops-resiliency-blueprint.git
+cd k8s-multicloud-gitops-resiliency-blueprint
 python3 redis-geo/simulator/redis_geo_sim.py --scenario failover --writes 1000
-bash scripts/failover-check.sh --trials 20 --writes 1000   # writes reports/
+bash scripts/failover-check.sh --trials 20 --writes 1000
 ```
 
-### 2. Real Redis replication with Docker Compose (Mac / any Docker host)
+### 2. Real Redis Replication with Docker Compose
 
 ```bash
 docker compose -f redis-geo/docker-compose.yml up -d
@@ -124,97 +127,92 @@ docker compose -f redis-geo/docker-compose.yml run --rm simulator
 docker compose -f redis-geo/docker-compose.yml down -v
 ```
 
-### 3. Local Kubernetes with kind (Mac / any Docker host)
+### 3. Local Two-Cluster Kubernetes with kind
 
 ```bash
-make kind-up                                  # two clusters: multicloud-aws, multicloud-gcp
+make kind-up                                  # creates kind-multicloud-aws & kind-multicloud-gcp
 kubectl --context kind-multicloud-aws apply -k apps/overlays/aws
 kubectl --context kind-multicloud-gcp apply -k apps/overlays/gcp
 kubectl --context kind-multicloud-aws get pods -n demo
 make kind-down
 ```
 
-### 4. Provision the real clusters
+### 4. Provision Live AWS EKS & GCP GKE Clusters
 
 ```bash
+# AWS EKS
 cd terraform/aws
-cp terraform.tfvars.example terraform.tfvars   # fill in your own values
+cp terraform.tfvars.example terraform.tfvars
 terraform init && terraform plan && terraform apply
 aws eks update-kubeconfig --name multicloud-eks --region us-east-1
 
+# GCP GKE
 cd ../gcp
-cp terraform.tfvars.example terraform.tfvars   # fill in your own project id
+cp terraform.tfvars.example terraform.tfvars
 terraform init && terraform plan && terraform apply
 gcloud container clusters get-credentials multicloud-gke --region us-central1
 ```
 
-Then bootstrap Flux in each cluster (replace the repo URL if you forked):
+Bootstrap Flux CD on each cluster:
 
 ```bash
-flux bootstrap github --owner=RohitKarra \
+flux bootstrap github --owner=<your-github-user> \
   --repository=k8s-multicloud-gitops-resiliency-blueprint \
   --branch=main --path=clusters/aws --personal
-# repeat with --path=clusters/gcp using the GCP kubeconfig context
+# Repeat with --path=clusters/gcp against your GKE kubeconfig context
 ```
 
-### Running against real clusters
+---
 
-After Flux is bootstrapped, re-run the failover gate — it will also check
-live Flux readiness when a cluster is reachable:
+## OPA Policy Guardrails
 
-```bash
-bash scripts/failover-check.sh --trials 20 --writes 1000
-```
+| Policy File | Enforced Rule |
+| --- | --- |
+| `policy/labels.rego` | Requires `app.kubernetes.io/name`, `app.kubernetes.io/part-of`, `environment`, `team` |
+| `policy/pdb.rego` | Requires matching PodDisruptionBudget with `minAvailable` or `maxUnavailable` for multi-replica Deployments |
+| `policy/networkpolicy.rego` | Requires NetworkPolicy with both `Ingress` and `Egress` policyTypes selecting every Deployment |
+| `policy/security.rego` | Enforces `runAsNonRoot`, no privileged containers, no privilege escalation, read-only rootfs (Windows pods explicitly exempted) |
 
-To exercise a real failover, scale the AWS demo Deployment to 0 and watch
-the GCP Kustomization report Ready while traffic shifts; the procedure and
-expected timings are in [`docs/architecture.md`](docs/architecture.md).
+---
 
-## Tests
+## Verification & Test Matrix
 
-| Suite | Command | Result (this repo) |
-|---|---|---|
-| Terraform fmt | `terraform fmt -check -recursive terraform/` | ✅ clean |
-| Terraform validate | `terraform init -backend=false && terraform validate` (aws + gcp) | ✅ both valid |
-| OPA policy tests | `opa test policy/ -v` | ✅ 21/21 |
-| OPA eval on manifests | `opa eval data.blueprint.*.deny` on `apps/base` and both built overlays | ✅ no violations |
-| Python unit + integration | `python3 -m unittest discover -s tests -v` | ✅ 28/28 |
-| YAML manifests | `tests/test_yaml_manifests.py` (parse + labels + PDB + Flux paths) | ✅ included above |
-| Kustomize build | `kubectl kustomize apps/overlays/{aws,gcp}` | ✅ both build |
-| Chaos / failover | `bash scripts/failover-check.sh` | ✅ PASS (p99 607.5 ms) |
+Run everything locally with `make test && make chaos && make validate`:
 
-Run everything with `make test && make chaos && make validate`.
+| Suite | Command | Expected |
+| --- | --- | --- |
+| Terraform fmt | `terraform fmt -check -recursive terraform/` | Clean |
+| Terraform validate | `terraform init -backend=false && terraform validate` (aws + gcp) | Valid |
+| OPA policy tests | `opa test policy/ -v` | 21/21 passing |
+| OPA manifest eval | `opa eval data.blueprint.*.deny` against base + overlays | 0 violations |
+| Python tests | `python3 -m unittest discover -s tests -v` | 28/28 passing |
+| Chaos gate | `bash scripts/failover-check.sh --trials 20 --writes 1000` | PASS (p99 < 1s) |
 
-**Not tested in this environment (no Docker, no cluster):** `docker compose`
-startup and replication, `kind` cluster creation, `kubectl apply` against a
-live API server (kubectl's client dry-run needs server discovery), and
-`terraform apply` against real AWS/GCP accounts. All four are documented
-above and run on a Docker-equipped Mac; see [Steps that must run on the
-user's Mac](#steps-that-must-run-on-the-users-mac).
+---
 
-## Steps that must run on the user's Mac
+## CI/CD & Security Automation
 
-Docker is installed on the Mac but not in this Linux VM, so these steps
-were verified by construction only and must run there:
+- **CI (`.github/workflows/ci.yml`):** Terraform fmt/validate, OPA fmt/test/eval, Python unit + chaos failover trials, and YAML manifest validation.
+- **CodeQL (`.github/workflows/codeql.yml`):** Static analysis for Python and GitHub Actions.
+- **Security Scan (`.github/workflows/security-scan.yml`):** Trivy Terraform/Kubernetes misconfiguration & secret scanning (SARIF upload), Gitleaks secret scan, and PR Dependency Review.
+- **PR Review & Hygiene (`.github/workflows/pr-review.yml`):** Conventional PR title enforcement, automated path labels (`terraform`, `policy`, `kubernetes`, `python`), and PR summary comment.
+- **Dependabot (`.github/dependabot.yml`):** Weekly updates for Terraform AWS/GCP stacks, Docker, and GitHub Actions.
 
-1. `docker compose -f redis-geo/docker-compose.yml up -d` — real Redis
-   primary/replica; verify with `redis-cli info replication`.
-2. `make kind-up` / `kubectl apply -k apps/overlays/{aws,gcp}` — local
-   two-cluster GitOps topology.
-3. `kubectl apply --dry-run=server -f apps/base/` — server-side schema
-   validation of every manifest.
-4. `terraform apply` in `terraform/aws` and `terraform/gcp` (real accounts,
-   after filling in `terraform.tfvars` from the `.example` files).
+---
 
-## Policy reference
+## Roadmap & Contributing
 
-| Policy | What it enforces |
-|---|---|
-| `policy/labels.rego` | `app.kubernetes.io/name`, `app.kubernetes.io/part-of`, `environment`, `team` on every workload resource |
-| `policy/pdb.rego` | Deployments with >1 replica need a matching PodDisruptionBudget; PDBs must set `minAvailable` or `maxUnavailable` |
-| `policy/networkpolicy.rego` | Deployments must be selected by a NetworkPolicy with both Ingress and Egress policyTypes |
-| `policy/security.rego` | `runAsNonRoot` (or non-zero `runAsUser`), no privileged containers, no privilege escalation, read-only root filesystem. Windows pods are excluded — Windows containers run as `ContainerAdministrator` by design |
+Contributions are welcome! Explore [open issues](https://github.com/RohitKarra/k8s-multicloud-gitops-resiliency-blueprint/issues) and [`good first issue`](https://github.com/RohitKarra/k8s-multicloud-gitops-resiliency-blueprint/issues?q=is%3Aopen+is%3Aissue+label%3A%22good+first+issue%22) items, including:
+- Azure AKS third-cloud Terraform module & Flux overlay
+- Automated `kubeconform` / Kubernetes schema validation in CI
+- Prometheus + Grafana SLO burn-rate dashboard for failover drills
+- Split-brain fencing and Redis Sentinel / Valkey failover simulation
 
-## License
+See [CONTRIBUTING.md](CONTRIBUTING.md) and [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) to get started.
 
-MIT — see [LICENSE](LICENSE).
+---
+
+## Security & License
+
+- **Security:** See [SECURITY.md](SECURITY.md) for responsible disclosure instructions.
+- **License:** MIT — see [LICENSE](LICENSE).

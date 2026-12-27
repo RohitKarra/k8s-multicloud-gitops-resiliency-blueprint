@@ -1,0 +1,30 @@
+terraform:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'terraform/**'
+policy:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'policy/**'
+kubernetes:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'apps/**'
+          - 'clusters/**'
+          - 'kind/**'
+          - 'redis-geo/k8s/**'
+python:
+  - changed-files:
+      - any-glob-to-any-file:
+          - 'redis-geo/simulator/**'
+          - 'scripts/**'
+          - 'tests/**'
+ci:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '.github/**'
+documentation:
+  - changed-files:
+      - any-glob-to-any-file:
+          - '**/*.md'
+          - 'docs/**'
